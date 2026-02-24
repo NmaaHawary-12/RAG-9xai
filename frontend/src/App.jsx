@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useEffect } from "react";
 import axios from "axios";
 
 const TOPIC_CARDS = [
@@ -33,10 +33,45 @@ const initialMessages = [
   }
 ];
 
+const TEXT = {
+  en: {
+    kicker: "Commissioned by the Office of the Prime Minister – Hashemite Kingdom of Jordan",
+    heroTitle: "Jordan Vision 2033 Advisory Agent",
+    heroSub: "Citizen & Investor Assistant. Ask anything about the national modernization roadmap.",
+    placeholder: "Ask about Jordan Vision 2033...",
+    ask: "Send",
+    rebuild: "Rebuild Index",
+    adminToggle: "Admin Console",
+    hideAdmin: "Hide Console",
+    refresh: "Refresh",
+    emptyTickets: "No tickets pending review.",
+    ticketPlaceholder: "Enter human-reviewed answer…",
+    resolve: "Resolve Ticket"
+  },
+  ar: {
+    kicker: "بتكليف من رئاسة الوزراء – المملكة الأردنية الهاشمية",
+    heroTitle: "مستشار رؤية الأردن 2033",
+    heroSub: "مساعد للمواطنين والمستثمرين. اسأل عن خارطة التحديث الوطنية.",
+    placeholder: "اسأل عن رؤية الأردن 2033...",
+    ask: "إرسال",
+    rebuild: "إعادة بناء الفهرس",
+    adminToggle: "لوحة المراجعة",
+    hideAdmin: "إخفاء اللوحة",
+    refresh: "تحديث",
+    emptyTickets: "لا توجد تذاكر قيد المراجعة.",
+    ticketPlaceholder: "أدخل الإجابة البشرية هنا...",
+    resolve: "اعتماد الإجابة"
+  }
+};
+
 export default function App() {
   const [messages, setMessages] = useState(initialMessages);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [tickets, setTickets] = useState([]);
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [resolutionDrafts, setResolutionDrafts] = useState({});
+  const [uiLang, setUiLang] = useState("en");
   const listRef = useRef(null);
 
   const scrollToBottom = () => {
@@ -56,16 +91,10 @@ export default function App() {
 
     try {
       const { data } = await axios.post("/ask", { question });
-      const contexts = data.contexts
-        .map((ctx) => `• Page ${ctx.page}: ${ctx.preview.trim()}`)
-        .join("\n");
       const citationBlock = (data.citations || [])
         .map((cite) => `• ${cite.source_title} (p.${cite.page}) - ${cite.snippet}`)
         .join("\n");
       let answerText = data.answer;
-      if (contexts) {
-        answerText += `\n\n_Context_\n${contexts}`;
-      }
       if (citationBlock) {
         answerText += `\n\n_Citations_\n${citationBlock}`;
       }
@@ -118,20 +147,61 @@ export default function App() {
 
   const statusLabel = useMemo(() => (busy ? "Online · thinking..." : "Online"), [busy]);
 
+  useEffect(() => {
+    if (showAdmin) {
+      refreshTickets();
+    }
+  }, [showAdmin]);
+
+  const refreshTickets = async () => {
+    try {
+      const { data } = await axios.get("/tickets");
+      setTickets(data);
+    } catch (err) {
+      console.error("Failed to load tickets", err);
+    }
+  };
+
+  const resolveTicket = async (id) => {
+    const text = resolutionDrafts[id]?.trim();
+    if (!text) {
+      alert("Enter a human answer before resolving.");
+      return;
+    }
+    try {
+      await axios.post(`/tickets/${id}/resolve`, { human_answer: text });
+      setResolutionDrafts((prev) => ({ ...prev, [id]: "" }));
+      refreshTickets();
+    } catch (err) {
+      alert(err.response?.data?.detail ?? err.message);
+    }
+  };
+
   return (
-  <div className="app-shell">
+    <div className="app-shell">
       <header className="hero">
         <div>
-          <p className="hero-kicker">Commissioned by the Office of the Prime Minister – Hashemite Kingdom of Jordan</p>
-          <h1>Jordan Vision 2033 Advisory Agent</h1>
-          <p className="subhead">
-            Citizen & Investor Assistant. Ask anything about the national modernization roadmap, and
-            I will respond with context pulled directly from the official PDF.
-          </p>
+          <p className="hero-kicker">{TEXT[uiLang].kicker}</p>
+          <h1>{TEXT[uiLang].heroTitle}</h1>
+          <p className="subhead">{TEXT[uiLang].heroSub}</p>
         </div>
         <div className="status-dot">
           <span className="dot" />
           {statusLabel}
+          <button
+            type="button"
+            className="outline small"
+            onClick={() => setShowAdmin((prev) => !prev)}
+          >
+            {showAdmin ? TEXT[uiLang].hideAdmin : TEXT[uiLang].adminToggle}
+          </button>
+          <button
+            type="button"
+            className="outline small"
+            onClick={() => setUiLang((prev) => (prev === "en" ? "ar" : "en"))}
+          >
+            {uiLang === "en" ? "عربي" : "English"}
+          </button>
         </div>
       </header>
 
@@ -160,19 +230,54 @@ export default function App() {
         <form className="composer" onSubmit={handleSubmit}>
           <input
             type="text"
-            placeholder="Ask about Jordan Vision 2033..."
+            placeholder={TEXT[uiLang].placeholder}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             disabled={busy}
           />
           <button type="submit" disabled={busy}>
-            {busy ? "..." : "Send"}
+            {busy ? "..." : TEXT[uiLang].ask}
           </button>
           <button type="button" className="outline" onClick={rebuildIndex} disabled={busy}>
-            Rebuild Index
+            {TEXT[uiLang].rebuild}
           </button>
         </form>
       </section>
+
+      {showAdmin && (
+        <section className="admin-panel">
+          <div className="admin-header">
+            <h2>{TEXT[uiLang].adminToggle}</h2>
+            <button type="button" onClick={refreshTickets}>
+              {TEXT[uiLang].refresh}
+            </button>
+          </div>
+          {tickets.length === 0 && <p className="muted">{TEXT[uiLang].emptyTickets}</p>}
+          <div className="tickets">
+            {tickets.map((ticket) => (
+              <div key={ticket.id} className="ticket-card">
+                <div className="ticket-meta">
+                  <span className="badge">{ticket.status}</span>
+                  <span>#{ticket.id}</span>
+                  <span>{ticket.lang?.toUpperCase() ?? "—"}</span>
+                </div>
+                <p className="ticket-question">{ticket.question}</p>
+                <textarea
+                  rows={3}
+                  placeholder={TEXT[uiLang].ticketPlaceholder}
+                  value={resolutionDrafts[ticket.id] ?? ""}
+                  onChange={(e) =>
+                    setResolutionDrafts((prev) => ({ ...prev, [ticket.id]: e.target.value }))
+                  }
+                />
+                <button type="button" onClick={() => resolveTicket(ticket.id)}>
+                  {TEXT[uiLang].resolve}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

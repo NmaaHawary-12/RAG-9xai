@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import re
 from typing import Any, Dict, List
 
 from fastapi import HTTPException
@@ -24,6 +25,27 @@ def _annotate_documents(docs: List[Any], metadata: Dict[str, str]) -> None:
         doc.metadata.setdefault("page", doc.metadata.get("page", "?"))
         for key, value in metadata.items():
             doc.metadata[key] = value
+        doc.metadata.setdefault("section_title", _extract_heading(doc.page_content))
+        doc.page_content = _normalize_text(doc.page_content)
+
+
+def _extract_heading(text: str) -> str:
+    for line in text.splitlines():
+        clean = line.strip()
+        if not clean:
+            continue
+        # Skip overly long lines that are likely body text
+        if len(clean) > 180:
+            continue
+        return clean[:180]
+    return "General"
+
+
+def _normalize_text(text: str) -> str:
+    text = re.sub(r"\s+\n", "\n", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
 
 
 def build_index(
@@ -43,7 +65,11 @@ def build_index(
     meta = {**DEFAULT_METADATA, **(metadata or {})}
     _annotate_documents(docs, meta)
 
-    splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=900,
+        chunk_overlap=150,
+        separators=["\n### ", "\n## ", "\n# ", "\n\n", "\n", ". ", " "],
+    )
     chunks = splitter.split_documents(docs)
 
     Chroma.from_documents(
